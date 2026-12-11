@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material3.AlertDialog
@@ -54,10 +53,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import app.reelcast.ReelcastApp
 import app.reelcast.subs.MovieHash
 import app.reelcast.subs.OpenSubtitles
+import app.reelcast.subs.SubDL
 import app.reelcast.subs.SubtitleFiles
 import app.reelcast.subs.SubtitleResult
 import app.reelcast.ui.RC
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -152,12 +153,10 @@ fun SubtitleMenu(
     player: ExoPlayer,
     external: File?,
     onDismiss: () -> Unit,
-    onWebSearch: () -> Unit,
     onSearch: () -> Unit,
     onPickFile: () -> Unit,
     onRemoveExternal: () -> Unit,
 ) {
-    val hasKey = ReelcastApp.instance.prefs.openSubtitlesApiKey.isNotBlank()
     val list = choices(tracks, C.TRACK_TYPE_TEXT)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -168,10 +167,8 @@ fun SubtitleMenu(
                 for (c in list) ChoiceRow(c.label, c.selected) { select(player, C.TRACK_TYPE_TEXT, c); onDismiss() }
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = RC.SurfaceHigh)
-                ActionRow(Icons.Filled.Language, "Find on the web", onWebSearch)
-                ActionRow(Icons.Filled.FolderOpen, "Load a downloaded file", onPickFile)
-                // In-app search needs an OpenSubtitles key; it only shows once one is set in Settings.
-                if (hasKey) ActionRow(Icons.Filled.Search, "Search OpenSubtitles", onSearch)
+                ActionRow(Icons.Filled.Search, "Search subtitles", onSearch)
+                ActionRow(Icons.Filled.FolderOpen, "Load from a file", onPickFile)
                 if (external != null) ActionRow(Icons.Filled.SubtitlesOff, "Remove downloaded subtitle", onRemoveExternal)
             }
         },
@@ -203,59 +200,81 @@ fun SubtitleSearchDialog(item: PlayItem, onDismiss: () -> Unit, onDone: (File) -
     var results by remember { mutableStateOf<List<SubtitleResult>?>(null) }
     var hash by remember { mutableStateOf<String?>(null) }
 
-    val client = remember {
-        OpenSubtitles(
-            prefs.openSubtitlesApiKey, prefs.openSubtitlesUser, prefs.openSubtitlesPassword,
-            tokenStore = { prefs.openSubtitlesToken }, saveToken = { prefs.openSubtitlesToken = it },
-        )
+    val subdl = remember { prefs.subdlApiKey.takeIf { it.isNotBlank() }?.let { SubDL(it) } }
+    val openSubs = remember {
+        prefs.openSubtitlesApiKey.takeIf { it.isNotBlank() }?.let {
+            OpenSubtitles(
+                it, prefs.openSubtitlesUser, prefs.openSubtitlesPassword,
+                tokenStore = { prefs.openSubtitlesToken }, saveToken = { prefs.openSubtitlesToken = it },
+            )
+        }
     }
+    val ready = subdl != null || openSubs != null
 
     fun runSearch() {
         busy = true; error = null
         scope.launch {
             try {
-                if (hash == null) hash = withContext(Dispatchers.IO) { MovieHash.compute(context, item.uri) }
-                results = client.search(query, langs, hash)
-                if (results!!.isEmpty()) error = "Nothing found. Try a shorter title."
-            } catch (e: Exception) {
-                error = e.message ?: "Search failed"
+                // Ask every service that has a key, at the same time; one failing doesn't hide the other's results.
+                val errors = mutableListOf<String>()
+                val a = subdl?.let { c -> async { runCatching { c.search(query, langs) }.onFailure { errors += "SubDL: ${it.message}" }.getOrNull().orEmpty() } }
+                val b = openSubs?.let { c ->
+                    async {
+                        if (hash == null) hash = withContext(Dispatchers.IO) { MovieHash.compute(context, item.uri) }
+                        runCatching { c.search(query, langs, hash) }.onFailure { errors += "OpenSubtitles: ${it.message}" }.getOrNull().orEmpty()
+                    }
+                }
+                val all = (a?.await().orEmpty()) + (b?.await().orEmpty())
+                results = all.sortedWith(
+                    compareByDescending<SubtitleResult> { it.hashMatch }
+                        .thenByDescending { SubtitleFiles.closeness(it.release.ifBlank { it.fileName }, item.fileName) }
+                        .thenByDescending { it.downloads },
+                )
+                error = when {
+                    all.isNotEmpty() -> null
+                    errors.isNotEmpty() -> errors.joinToString("\n")
+                    else -> "Nothing found. Try a shorter title."
+                }
             } finally {
                 busy = false
             }
         }
     }
 
-    LaunchedEffect(Unit) { if (prefs.openSubtitlesApiKey.isNotBlank()) runSearch() }
+    LaunchedEffect(Unit) { if (ready) runSearch() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Find subtitles") },
         text = {
             Column {
-                if (prefs.openSubtitlesApiKey.isBlank()) {
-                    Text("Add your OpenSubtitles API key in Settings first (free at opensubtitles.com).", color = RC.Accent, fontSize = 14.sp)
+                if (!ready) {
+                    Text(
+                        "Subtitle search needs a free SubDL key, once. Make an account at subdl.com, copy your key from its API page, and paste it in Reelcast › Settings.",
+                        color = RC.Accent, fontSize = 14.sp,
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
                 OutlinedTextField(query, { query = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(langs, { langs = it }, label = { Text("Languages") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { runSearch() }, enabled = !busy && query.isNotBlank()) { Text("Search") }
+                Button(onClick = { runSearch() }, enabled = ready && !busy && query.isNotBlank()) { Text("Search") }
                 Spacer(Modifier.height(8.dp))
                 if (busy) CircularProgressIndicator(Modifier.size(24.dp))
                 error?.let { Text(it, color = RC.Accent, fontSize = 14.sp) }
                 results?.let { list ->
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        items(list, key = { it.fileId }) { r ->
+                        items(list, key = { "${it.source}:${it.fileId}:${it.ref}" }) { r ->
                             Row(
                                 Modifier.fillMaxWidth().clickable(enabled = !busy) {
                                     busy = true; error = null
                                     scope.launch {
                                         try {
-                                            val (name, bytes) = client.download(r.fileId)
+                                            val (name, bytes) = if (r.source == "SubDL") subdl!!.download(r) else openSubs!!.download(r.fileId)
                                             val f = withContext(Dispatchers.IO) {
-                                                SubtitleFiles.save(context, item.uri.toString(), name, bytes, prefs.subtitleFallbackCharset)
+                                                SubtitleFiles.saveAny(context, item.uri.toString(), item.fileName, name, bytes, prefs.subtitleFallbackCharset)
                                             }
-                                            onDone(f)
+                                            if (f == null) error = "That download had no subtitle in it. Try another." else onDone(f)
                                         } catch (e: Exception) {
                                             error = e.message ?: "Download failed"
                                         } finally {
@@ -267,10 +286,13 @@ fun SubtitleSearchDialog(item: PlayItem, onDismiss: () -> Unit, onDone: (File) -
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(r.release.ifBlank { r.fileName }, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                                    Text(
-                                        "${r.language.uppercase()} · ${r.downloads} downloads" + if (r.hashMatch) " · exact match" else "",
-                                        color = RC.TextDim, fontSize = 12.sp,
-                                    )
+                                    val details = buildList {
+                                        if (r.language.isNotBlank()) add(r.language.uppercase())
+                                        add(r.source)
+                                        if (r.downloads > 0) add("${r.downloads} downloads")
+                                        if (r.hashMatch) add("exact match")
+                                    }
+                                    Text(details.joinToString(" · "), color = RC.TextDim, fontSize = 12.sp)
                                 }
                                 Icon(if (r.hashMatch) Icons.Filled.CheckCircle else Icons.Filled.Download, null, tint = RC.Accent)
                             }

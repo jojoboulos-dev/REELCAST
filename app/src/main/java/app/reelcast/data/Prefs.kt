@@ -14,6 +14,9 @@ class Prefs(context: Context) {
     private val subs = context.getSharedPreferences("reelcast_subs", Context.MODE_PRIVATE)
 
     // ---- settings ----
+    var subdlApiKey: String
+        get() = sp.getString("subdl_api_key", "") ?: ""
+        set(v) = sp.edit().putString("subdl_api_key", v.trim()).apply()
     var openSubtitlesApiKey: String
         get() = sp.getString("os_api_key", "") ?: ""
         set(v) = sp.edit().putString("os_api_key", v.trim()).apply()

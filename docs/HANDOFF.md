@@ -29,6 +29,7 @@ Short notes for whoever works on this next (person or Claude session).
 | `cast/CastService.kt` | Foreground service (mediaPlayback) holding Wi-Fi and wake locks |
 | `subs/SubtitleFiles.kt` | Encoding detection to UTF-8, VTT/ASS→SRT, zip extraction, sidecar lookup, OpenSubtitles movie hash |
 | `subs/OpenSubtitles.kt` | REST API v1 client (search, login, download) |
+| `subs/SubDL.kt` | SubDL API client (search with key, zip download without) |
 
 ## Decisions and why
 
@@ -48,6 +49,6 @@ Short notes for whoever works on this next (person or Claude session).
 - Casting directly from the library list without opening the player.
 - On Android 13+, sidecar `.srt` files can't be read automatically (no broad storage permission); "Load from a file" covers that.
 
-## Subtitles without a key (0.1.1)
+## Subtitle sources (0.1.2)
 
-Joseph didn't want to create an API key. Every subtitle API checked (OpenSubtitles REST v1, SubDL) needs one tied to an account, so the default path is keyless: "Find on the web" opens a Google search in the browser, and when the player comes back to the foreground it offers to pick the downloaded file from Downloads (`OpenInDownloads` in `PlayerScreen.kt`). Zips are unpacked and the entry closest to the video's name is used. In-app OpenSubtitles search only shows in the menu once a key is set in Settings. A shared app key baked into the build (via a GitHub Actions secret) would bring in-app search back without each user making a key; it still needs one account to create that key.
+Joseph asked to avoid making an API key. Every subtitle API checked (OpenSubtitles REST v1, SubDL) needs one tied to an account. 0.1.1 tried a keyless browser search plus file picker; he found it impractical. 0.1.2 brings search back inside the app with SubDL (`subs/SubDL.kt`, strong Arabic coverage, free key, keyless zip downloads) and keeps OpenSubtitles as an optional second source. The search dialog queries every source that has a key in parallel and ranks by OpenSubtitles hash match, then file-name closeness, then downloads. Keys are user settings only: the release APK is public, so a key built into it could be extracted.

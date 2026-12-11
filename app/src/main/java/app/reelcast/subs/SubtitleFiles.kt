@@ -45,6 +45,11 @@ object SubtitleFiles {
     fun importFromUri(context: Context, videoUri: String, videoName: String, source: Uri, fallbackCharset: String): File? {
         val name = displayName(context, source) ?: source.lastPathSegment?.substringAfterLast('/') ?: "subtitle.srt"
         val bytes = context.contentResolver.openInputStream(source)?.use { it.readBytes() } ?: return null
+        return saveAny(context, videoUri, videoName, name, bytes, fallbackCharset)
+    }
+
+    /** Saves a subtitle file, or the best-matching subtitle inside a zip. Returns null if a zip holds none. */
+    fun saveAny(context: Context, videoUri: String, videoName: String, name: String, bytes: ByteArray, fallbackCharset: String): File? {
         val isZip = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
             bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
         if (!isZip) return save(context, videoUri, name, bytes, fallbackCharset)
@@ -69,7 +74,7 @@ object SubtitleFiles {
     }.getOrNull()
 
     /** How many words two file names share, ignoring dots, case and the extension. */
-    private fun closeness(a: String, b: String): Int {
+    fun closeness(a: String, b: String): Int {
         fun words(s: String) = s.substringBeforeLast('.').lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
         return (words(a) intersect words(b)).size
     }

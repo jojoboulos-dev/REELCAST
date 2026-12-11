@@ -354,6 +354,7 @@ private fun Thumb(v: Video, modifier: Modifier) {
 @Composable
 private fun SettingsScreen(onBack: () -> Unit) {
     val p = ReelcastApp.instance.prefs
+    var subdlKey by remember { mutableStateOf(p.subdlApiKey) }
     var apiKey by remember { mutableStateOf(p.openSubtitlesApiKey) }
     var user by remember { mutableStateOf(p.openSubtitlesUser) }
     var pass by remember { mutableStateOf(p.openSubtitlesPassword) }
@@ -365,6 +366,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
     fun save() {
         if (p.openSubtitlesUser != user || p.openSubtitlesPassword != pass) p.openSubtitlesToken = ""
+        p.subdlApiKey = subdlKey
         p.openSubtitlesApiKey = apiKey; p.openSubtitlesUser = user; p.openSubtitlesPassword = pass
         p.subtitleLanguages = langs; p.subtitleFallbackCharset = charset
         p.subtitleTextScale = scale; p.seekStepSeconds = step; p.resumePlayback = resume
@@ -401,11 +403,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 supportingText = { Text("windows-1256 suits most Arabic subtitles; windows-1252 suits Western ones.") })
 
             HorizontalDivider(color = RC.SurfaceHigh)
-            SectionTitle("OpenSubtitles (optional)")
-            Text("Not needed: \"Find on the web\" in the subtitle menu works without any account. Add a free OpenSubtitles API key here only if you also want to search inside the app.", color = RC.TextDim, fontSize = 13.sp)
-            OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(user, { user = it }, label = { Text("Username (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(pass, { pass = it }, label = { Text("Password (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            SectionTitle("Subtitle search")
+            Text("Paste a free SubDL key once and subtitle search works inside the app. Get it at subdl.com: make an account, then open its API page and copy your key.", color = RC.TextDim, fontSize = 13.sp)
+            OutlinedTextField(subdlKey, { subdlKey = it }, label = { Text("SubDL key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Optional: an OpenSubtitles API key adds a second source and exact matches for your file.", color = RC.TextDim, fontSize = 13.sp)
+            OutlinedTextField(apiKey, { apiKey = it }, label = { Text("OpenSubtitles API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(user, { user = it }, label = { Text("OpenSubtitles username (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(pass, { pass = it }, label = { Text("OpenSubtitles password (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             Button(onClick = { save(); onBack() }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
             Spacer(Modifier.height(12.dp))

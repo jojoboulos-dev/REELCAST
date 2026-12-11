@@ -20,6 +20,10 @@ data class SubtitleResult(
     val downloads: Int,
     val hashMatch: Boolean,
     val fromTrusted: Boolean,
+    /** Which service it came from, shown in the list. */
+    val source: String = "OpenSubtitles",
+    /** Service-specific download reference (SubDL: the file path). */
+    val ref: String = "",
 )
 
 /**

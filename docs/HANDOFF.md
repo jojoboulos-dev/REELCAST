@@ -29,6 +29,7 @@ Short notes for whoever works on this next (person or Claude session).
 | `cast/CastService.kt` | Foreground service (mediaPlayback) holding Wi-Fi and wake locks |
 | `subs/SubtitleFiles.kt` | Encoding detection to UTF-8, VTT/ASS→SRT, zip extraction, sidecar lookup, OpenSubtitles movie hash |
 | `subs/OpenSubtitles.kt` | REST API v1 client (search, login, download) |
+| `subs/OpenSubtitlesOrg.kt` | Keyless opensubtitles.org search and download, with the unofficial API as fallback |
 | `subs/SubDL.kt` | SubDL API client (search with key, zip download without) |
 
 ## Decisions and why
@@ -52,3 +53,7 @@ Short notes for whoever works on this next (person or Claude session).
 ## Subtitle sources (0.1.2)
 
 Joseph asked to avoid making an API key. Every subtitle API checked (OpenSubtitles REST v1, SubDL) needs one tied to an account. 0.1.1 tried a keyless browser search plus file picker; he found it impractical. 0.1.2 brings search back inside the app with SubDL (`subs/SubDL.kt`, strong Arabic coverage, free key, keyless zip downloads) and keeps OpenSubtitles as an optional second source. The search dialog queries every source that has a key in parallel and ranks by OpenSubtitles hash match, then file-name closeness, then downloads. Keys are user settings only: the release APK is public, so a key built into it could be extracted.
+
+## Keyless search (0.1.3)
+
+Joseph pointed to github.com/bipuldey19/Opensubtitles-Unofficial-API and said to use it. `subs/OpenSubtitlesOrg.kt` searches opensubtitles.org with no key: first `rest.opensubtitles.org/search/...` (X-User-Agent `TemporaryUserAgent`; path parts in alphabetical order; hash + size search, then title search; downloads are `.gz`), and if that fails, that project's hosted demo (`opensubtitles.bymirrorx.eu.org/api/{lang}/search` then `/view`). Language codes go from two letters to opensubtitles.org's three (`ar`→`ara`). Neither path could be tested from the build sandbox (network blocked), so the first real test is on the phone. Known risk: opensubtitles.org may answer anonymous downloads with a "become VIP" page once a free limit is hit; the app reports that instead of saving it.

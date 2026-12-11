@@ -404,8 +404,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
             HorizontalDivider(color = RC.SurfaceHigh)
             SectionTitle("Subtitle search")
-            Text("Paste a free SubDL key once and subtitle search works inside the app. Get it at subdl.com: make an account, then open its API page and copy your key.", color = RC.TextDim, fontSize = 13.sp)
-            OutlinedTextField(subdlKey, { subdlKey = it }, label = { Text("SubDL key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Subtitle search works without any key (it reads opensubtitles.org). The keys below are optional extra sources: SubDL is strong on Arabic (free key at subdl.com, API page).", color = RC.TextDim, fontSize = 13.sp)
+            OutlinedTextField(subdlKey, { subdlKey = it }, label = { Text("SubDL key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text("Optional: an OpenSubtitles API key adds a second source and exact matches for your file.", color = RC.TextDim, fontSize = 13.sp)
             OutlinedTextField(apiKey, { apiKey = it }, label = { Text("OpenSubtitles API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(user, { user = it }, label = { Text("OpenSubtitles username (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())

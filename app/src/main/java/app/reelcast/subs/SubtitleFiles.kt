@@ -49,10 +49,14 @@ object SubtitleFiles {
     }
 
     /** Saves a subtitle file, or the best-matching subtitle inside a zip. Returns null if a zip holds none. */
-    fun saveAny(context: Context, videoUri: String, videoName: String, name: String, bytes: ByteArray, fallbackCharset: String): File? {
+    fun saveAny(context: Context, videoUri: String, videoName: String, name: String, raw: ByteArray, fallbackCharset: String): File? {
+        // opensubtitles.org hands out gzip files: unpack those first.
+        val isGzip = raw.size > 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()
+        val bytes = if (isGzip) java.util.zip.GZIPInputStream(ByteArrayInputStream(raw)).use { it.readBytes() } else raw
+        val cleanName = if (isGzip) name.removeSuffix(".gz") else name
         val isZip = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
             bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
-        if (!isZip) return save(context, videoUri, name, bytes, fallbackCharset)
+        if (!isZip) return save(context, videoUri, cleanName, bytes, fallbackCharset)
         val entries = mutableListOf<Pair<String, ByteArray>>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {

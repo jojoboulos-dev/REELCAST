@@ -53,6 +53,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import app.reelcast.ReelcastApp
 import app.reelcast.subs.MovieHash
 import app.reelcast.subs.OpenSubtitles
+import app.reelcast.subs.OpenSubtitlesOrg
 import app.reelcast.subs.SubDL
 import app.reelcast.subs.SubtitleFiles
 import app.reelcast.subs.SubtitleResult
@@ -209,7 +210,7 @@ fun SubtitleSearchDialog(item: PlayItem, onDismiss: () -> Unit, onDone: (File) -
             )
         }
     }
-    val ready = subdl != null || openSubs != null
+    val orgSubs = remember { OpenSubtitlesOrg() } // needs no key
 
     fun runSearch() {
         busy = true; error = null
@@ -217,14 +218,18 @@ fun SubtitleSearchDialog(item: PlayItem, onDismiss: () -> Unit, onDone: (File) -
             try {
                 // Ask every service that has a key, at the same time; one failing doesn't hide the other's results.
                 val errors = mutableListOf<String>()
+                if (hash == null) hash = withContext(Dispatchers.IO) { MovieHash.compute(context, item.uri) }
+                val size = if (item.sizeBytes > 0) item.sizeBytes else withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.openFileDescriptor(item.uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
+                }
+                val o = async { runCatching { orgSubs.search(query, langs, hash, size) }.onFailure { errors += it.message ?: "OpenSubtitles failed" }.getOrNull().orEmpty() }
                 val a = subdl?.let { c -> async { runCatching { c.search(query, langs) }.onFailure { errors += "SubDL: ${it.message}" }.getOrNull().orEmpty() } }
                 val b = openSubs?.let { c ->
                     async {
-                        if (hash == null) hash = withContext(Dispatchers.IO) { MovieHash.compute(context, item.uri) }
                         runCatching { c.search(query, langs, hash) }.onFailure { errors += "OpenSubtitles: ${it.message}" }.getOrNull().orEmpty()
                     }
                 }
-                val all = (a?.await().orEmpty()) + (b?.await().orEmpty())
+                val all = o.await() + (a?.await().orEmpty()) + (b?.await().orEmpty())
                 results = all.sortedWith(
                     compareByDescending<SubtitleResult> { it.hashMatch }
                         .thenByDescending { SubtitleFiles.closeness(it.release.ifBlank { it.fileName }, item.fileName) }
@@ -241,24 +246,17 @@ fun SubtitleSearchDialog(item: PlayItem, onDismiss: () -> Unit, onDone: (File) -
         }
     }
 
-    LaunchedEffect(Unit) { if (ready) runSearch() }
+    LaunchedEffect(Unit) { runSearch() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Find subtitles") },
         text = {
             Column {
-                if (!ready) {
-                    Text(
-                        "Subtitle search needs a free SubDL key, once. Make an account at subdl.com, copy your key from its API page, and paste it in Reelcast › Settings.",
-                        color = RC.Accent, fontSize = 14.sp,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
                 OutlinedTextField(query, { query = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(langs, { langs = it }, label = { Text("Languages") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { runSearch() }, enabled = ready && !busy && query.isNotBlank()) { Text("Search") }
+                Button(onClick = { runSearch() }, enabled = !busy && query.isNotBlank()) { Text("Search") }
                 Spacer(Modifier.height(8.dp))
                 if (busy) CircularProgressIndicator(Modifier.size(24.dp))
                 error?.let { Text(it, color = RC.Accent, fontSize = 14.sp) }
@@ -270,7 +268,11 @@ fun SubtitleSearchDialog(item: PlayItem, onDismiss: () -> Unit, onDone: (File) -
                                     busy = true; error = null
                                     scope.launch {
                                         try {
-                                            val (name, bytes) = if (r.source == "SubDL") subdl!!.download(r) else openSubs!!.download(r.fileId)
+                                            val (name, bytes) = when (r.source) {
+                                                "SubDL" -> subdl!!.download(r)
+                                                "OpenSubtitles.org" -> orgSubs.download(r)
+                                                else -> openSubs!!.download(r.fileId)
+                                            }
                                             val f = withContext(Dispatchers.IO) {
                                                 SubtitleFiles.saveAny(context, item.uri.toString(), item.fileName, name, bytes, prefs.subtitleFallbackCharset)
                                             }

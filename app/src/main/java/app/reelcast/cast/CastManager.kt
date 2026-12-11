@@ -167,7 +167,15 @@ class CastManager(private val context: Context, private val prefs: Prefs) {
                     runCatching { ctl.stop() }
                     ctl.setUri(videoUrl, meta)
                 }
-                ctl.play()
+                // Some TVs answer "transition not available" until the file has opened; retry briefly.
+                var played = false
+                for (attempt in 1..4) {
+                    try { ctl.play(); played = true; break } catch (e: UpnpException) {
+                        if (attempt == 4) throw e
+                        delay(800L * attempt)
+                    }
+                }
+                if (!played) throw UpnpException("The TV didn't start playing.")
                 update { it.copy(phase = CastPhase.Buffering, message = null) }
                 poll(ctl, startMs)
             } catch (e: Exception) {

@@ -401,8 +401,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 supportingText = { Text("windows-1256 suits most Arabic subtitles; windows-1252 suits Western ones.") })
 
             HorizontalDivider(color = RC.SurfaceHigh)
-            SectionTitle("OpenSubtitles account")
-            Text("Subtitle search uses the official OpenSubtitles API. Create a free account and an API key at opensubtitles.com (Profile › API consumers), then paste the key here.", color = RC.TextDim, fontSize = 13.sp)
+            SectionTitle("OpenSubtitles (optional)")
+            Text("Not needed: \"Find on the web\" in the subtitle menu works without any account. Add a free OpenSubtitles API key here only if you also want to search inside the app.", color = RC.TextDim, fontSize = 13.sp)
             OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(user, { user = it }, label = { Text("Username (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(pass, { pass = it }, label = { Text("Password (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),

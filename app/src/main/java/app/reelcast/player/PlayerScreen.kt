@@ -4,7 +4,10 @@ package app.reelcast.player
 
 import android.content.Context
 import android.graphics.Color as AColor
+import android.content.Intent
 import android.media.AudioManager
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +65,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -141,7 +146,7 @@ fun PlayerScreen(activity: PlayerActivity) {
     var showAudio by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
 
-    val pickSubtitle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val pickSubtitle = rememberLauncherForActivityResult(OpenInDownloads()) { uri ->
         if (uri != null) activity.importSubtitle(uri)
     }
 
@@ -385,6 +390,7 @@ fun PlayerScreen(activity: PlayerActivity) {
         player = player,
         external = activity.subtitle,
         onDismiss = { showSubs = false },
+        onWebSearch = { showSubs = false; item?.let { activity.findSubtitlesOnWeb(guessQuery(it.title)) } },
         onSearch = { showSubs = false; showSearch = true },
         onPickFile = { showSubs = false; pickSubtitle.launch(arrayOf("*/*")) },
         onRemoveExternal = { showSubs = false; activity.useSubtitle(null) },
@@ -393,6 +399,15 @@ fun PlayerScreen(activity: PlayerActivity) {
         item = item,
         onDismiss = { showSearch = false },
         onDone = { f -> showSearch = false; activity.useSubtitle(f) },
+    )
+    if (activity.offerLoadAfterWeb) AlertDialog(
+        onDismissRequest = { activity.offerLoadAfterWeb = false },
+        title = { Text("Load the subtitle?") },
+        text = { Text("If you downloaded a subtitle (.srt or .zip), pick it from your Downloads.") },
+        confirmButton = {
+            TextButton(onClick = { activity.offerLoadAfterWeb = false; pickSubtitle.launch(arrayOf("*/*")) }) { Text("Pick file") }
+        },
+        dismissButton = { TextButton(onClick = { activity.offerLoadAfterWeb = false }) { Text("Not now") } },
     )
     if (showAudio) TrackDialog("Audio track", tracks, C.TRACK_TYPE_AUDIO, player, allowOff = false) { showAudio = false }
     if (showSpeed) SpeedDialog(player) { showSpeed = false }
@@ -505,5 +520,16 @@ private fun CastRemote(
                 }
             }
         }
+    }
+}
+
+
+/** The system file picker, opened in Downloads, where a browser saves subtitles. */
+private class OpenInDownloads : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>): Intent {
+        val intent = super.createIntent(context, input)
+        val downloads: Uri = DocumentsContract.buildDocumentUri("com.android.providers.downloads.documents", "downloads")
+        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, downloads)
+        return intent
     }
 }

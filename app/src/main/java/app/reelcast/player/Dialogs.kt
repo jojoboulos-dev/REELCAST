@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material3.AlertDialog
@@ -151,10 +152,12 @@ fun SubtitleMenu(
     player: ExoPlayer,
     external: File?,
     onDismiss: () -> Unit,
+    onWebSearch: () -> Unit,
     onSearch: () -> Unit,
     onPickFile: () -> Unit,
     onRemoveExternal: () -> Unit,
 ) {
+    val hasKey = ReelcastApp.instance.prefs.openSubtitlesApiKey.isNotBlank()
     val list = choices(tracks, C.TRACK_TYPE_TEXT)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -165,8 +168,10 @@ fun SubtitleMenu(
                 for (c in list) ChoiceRow(c.label, c.selected) { select(player, C.TRACK_TYPE_TEXT, c); onDismiss() }
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = RC.SurfaceHigh)
-                ActionRow(Icons.Filled.Search, "Search online", onSearch)
-                ActionRow(Icons.Filled.FolderOpen, "Load from a file", onPickFile)
+                ActionRow(Icons.Filled.Language, "Find on the web", onWebSearch)
+                ActionRow(Icons.Filled.FolderOpen, "Load a downloaded file", onPickFile)
+                // In-app search needs an OpenSubtitles key; it only shows once one is set in Settings.
+                if (hasKey) ActionRow(Icons.Filled.Search, "Search OpenSubtitles", onSearch)
                 if (external != null) ActionRow(Icons.Filled.SubtitlesOff, "Remove downloaded subtitle", onRemoveExternal)
             }
         },
@@ -175,7 +180,7 @@ fun SubtitleMenu(
 }
 
 /** Cleans a file name into a search phrase: drops quality tags and dots. */
-private fun guessQuery(title: String): String {
+internal fun guessQuery(title: String): String {
     var t = title.replace(Regex("[._]"), " ")
     val cut = Regex("(?i)\\b(19|20)\\d{2}\\b|\\b(480p|720p|1080p|2160p|4k|web[- ]?dl|webrip|bluray|brrip|hdrip|x264|x265|hevc|aac|dvdrip|hdtv)\\b").find(t)
     if (cut != null && cut.range.first > 3) {

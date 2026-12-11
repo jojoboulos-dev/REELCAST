@@ -27,7 +27,7 @@ Short notes for whoever works on this next (person or Claude session).
 | `cast/MediaServer.kt` | Tiny HTTP server: byte ranges, DLNA headers, `CaptionInfo.sec`, subtitle with BOM |
 | `cast/CastManager.kt` | Discovery state, cast session, 1 s polling, DIDL-Lite metadata |
 | `cast/CastService.kt` | Foreground service (mediaPlayback) holding Wi-Fi and wake locks |
-| `subs/SubtitleFiles.kt` | Encoding detection to UTF-8, VTT→SRT, sidecar lookup, OpenSubtitles movie hash |
+| `subs/SubtitleFiles.kt` | Encoding detection to UTF-8, VTT/ASS→SRT, zip extraction, sidecar lookup, OpenSubtitles movie hash |
 | `subs/OpenSubtitles.kt` | REST API v1 client (search, login, download) |
 
 ## Decisions and why
@@ -47,3 +47,7 @@ Short notes for whoever works on this next (person or Claude session).
 - Picture-in-picture, background audio, network shares (SMB) as sources.
 - Casting directly from the library list without opening the player.
 - On Android 13+, sidecar `.srt` files can't be read automatically (no broad storage permission); "Load from a file" covers that.
+
+## Subtitles without a key (0.1.1)
+
+Joseph didn't want to create an API key. Every subtitle API checked (OpenSubtitles REST v1, SubDL) needs one tied to an account, so the default path is keyless: "Find on the web" opens a Google search in the browser, and when the player comes back to the foreground it offers to pick the downloaded file from Downloads (`OpenInDownloads` in `PlayerScreen.kt`). Zips are unpacked and the entry closest to the video's name is used. In-app OpenSubtitles search only shows in the menu once a key is set in Settings. A shared app key baked into the build (via a GitHub Actions secret) would bring in-app search back without each user making a key; it still needs one account to create that key.

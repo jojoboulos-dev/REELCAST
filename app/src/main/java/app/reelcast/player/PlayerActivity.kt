@@ -70,6 +70,30 @@ class PlayerActivity : ComponentActivity() {
     var landscape by mutableStateOf(true)
         private set
 
+    /** True while the user is off in the browser looking for a subtitle; on return we offer to load it. */
+    private var webSearchOpen = false
+    var offerLoadAfterWeb by mutableStateOf(false)
+
+    /** Opens a web search for this video's subtitles in the browser. Needs no account or key. */
+    fun findSubtitlesOnWeb(query: String) {
+        val names = mapOf("en" to "English", "ar" to "Arabic", "fr" to "French", "es" to "Spanish", "de" to "German")
+        val lang = prefs.subtitleLanguages.split(',').map { it.trim().lowercase() }.firstOrNull { it.isNotEmpty() } ?: "en"
+        val q = "$query ${names[lang] ?: lang} subtitles srt"
+        val url = Uri.parse("https://www.google.com/search").buildUpon().appendQueryParameter("q", q).build()
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+            webSearchOpen = true
+            Toast.makeText(this, "Download a subtitle, then come back here", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "No web browser found", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (webSearchOpen) { webSearchOpen = false; offerLoadAfterWeb = true }
+    }
+
     val current: PlayItem? get() = items.getOrNull(index)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -215,7 +239,7 @@ class PlayerActivity : ComponentActivity() {
         val item = current ?: return
         lifecycleScope.launch {
             val f = withContext(Dispatchers.IO) {
-                runCatching { SubtitleFiles.importFromUri(this@PlayerActivity, item.uri.toString(), uri, prefs.subtitleFallbackCharset) }.getOrNull()
+                runCatching { SubtitleFiles.importFromUri(this@PlayerActivity, item.uri.toString(), item.fileName, uri, prefs.subtitleFallbackCharset) }.getOrNull()
             }
             if (f == null) Toast.makeText(this@PlayerActivity, "Couldn't read that subtitle file", Toast.LENGTH_SHORT).show()
             else useSubtitle(f)

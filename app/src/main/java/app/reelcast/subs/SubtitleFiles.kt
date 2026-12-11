@@ -2,11 +2,14 @@ package app.reelcast.subs
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 /**
  * Keeps every subtitle as a clean UTF-8 .srt file inside the app, so the phone player and the TV get the same text.
@@ -24,6 +27,7 @@ object SubtitleFiles {
     fun save(context: Context, videoUri: String, name: String, raw: ByteArray, fallbackCharset: String): File {
         var text = decode(raw, fallbackCharset)
         if (name.endsWith(".vtt", ignoreCase = true) || text.trimStart().startsWith("WEBVTT")) text = vttToSrt(text)
+        else if (name.endsWith(".ass", true) || name.endsWith(".ssa", true) || text.contains("[Events]")) text = assToSrt(text)
         text = text.replace("\r\n", "\n").replace('\r', '\n')
         val base = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._ -]"), "_").take(80).ifBlank { "subtitle" }
         val f = File(dir(context), "${keyFor(videoUri)}_$base.srt")
@@ -31,10 +35,43 @@ object SubtitleFiles {
         return f
     }
 
-    fun importFromUri(context: Context, videoUri: String, source: Uri, fallbackCharset: String): File? {
-        val name = source.lastPathSegment?.substringAfterLast('/') ?: "subtitle.srt"
+    private val SUB_EXT = setOf("srt", "vtt", "ass", "ssa")
+
+    /**
+     * Imports a subtitle the user picked, such as one downloaded from a website. Takes .srt, .vtt, .ass and .ssa,
+     * and .zip files holding any of them (sites like SubDL hand out zips). In a zip, picks the file whose
+     * name is closest to the video's.
+     */
+    fun importFromUri(context: Context, videoUri: String, videoName: String, source: Uri, fallbackCharset: String): File? {
+        val name = displayName(context, source) ?: source.lastPathSegment?.substringAfterLast('/') ?: "subtitle.srt"
         val bytes = context.contentResolver.openInputStream(source)?.use { it.readBytes() } ?: return null
-        return save(context, videoUri, name, bytes, fallbackCharset)
+        val isZip = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
+            bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
+        if (!isZip) return save(context, videoUri, name, bytes, fallbackCharset)
+        val entries = mutableListOf<Pair<String, ByteArray>>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            while (true) {
+                val e = zip.nextEntry ?: break
+                val entryName = e.name.substringAfterLast('/')
+                if (!e.isDirectory && entryName.substringAfterLast('.', "").lowercase() in SUB_EXT) {
+                    entries += entryName to zip.readBytes().also { require(it.size < 8_000_000) }
+                }
+            }
+        }
+        val best = entries.maxByOrNull { (n, _) -> closeness(n, videoName) * 10 + if (n.endsWith(".srt", true)) 1 else 0 } ?: return null
+        return save(context, videoUri, best.first, best.second, fallbackCharset)
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    /** How many words two file names share, ignoring dots, case and the extension. */
+    private fun closeness(a: String, b: String): Int {
+        fun words(s: String) = s.substringBeforeLast('.').lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
+        return (words(a) intersect words(b)).size
     }
 
     /** Looks for a subtitle next to the video file (works where the system still allows file paths). */
@@ -88,6 +125,47 @@ object SubtitleFiles {
         }
         return out.toString()
     }
+
+    /** Turns Advanced SubStation (.ass/.ssa) dialogue into SRT; styling tags are dropped. */
+    private fun assToSrt(ass: String): String {
+        val lines = ass.replace("\r\n", "\n").split('\n')
+        var fields = listOf("layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text")
+        var inEvents = false
+        val cues = mutableListOf<Triple<Long, Long, String>>()
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.startsWith("[")) { inEvents = line.equals("[Events]", true); continue }
+            if (!inEvents) continue
+            if (line.startsWith("Format:", true)) {
+                fields = line.substringAfter(':').split(',').map { it.trim().lowercase() }
+            } else if (line.startsWith("Dialogue:", true)) {
+                val parts = line.substringAfter(':').split(',', limit = fields.size).map { it.trim() }
+                if (parts.size < fields.size) continue
+                val start = assTime(parts[fields.indexOf("start")]) ?: continue
+                val end = assTime(parts[fields.indexOf("end")]) ?: continue
+                val text = parts[fields.indexOf("text").takeIf { it >= 0 } ?: (fields.size - 1)]
+                    .replace(Regex("\\{[^}]*\\}"), "")
+                    .replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+                    .trim()
+                if (text.isNotEmpty()) cues += Triple(start, end, text)
+            }
+        }
+        val out = StringBuilder()
+        cues.sortedBy { it.first }.forEachIndexed { i, (s, e, t) ->
+            out.append(i + 1).append('\n').append(srtTime(s)).append(" --> ").append(srtTime(e)).append('\n').append(t).append("\n\n")
+        }
+        return out.toString()
+    }
+
+    private fun assTime(t: String): Long? {
+        val m = Regex("(\\d+):(\\d{1,2}):(\\d{1,2})[.,](\\d{1,3})").find(t) ?: return null
+        val (h, mi, se, frac) = m.destructured
+        val ms = when (frac.length) { 1 -> frac.toLong() * 100; 2 -> frac.toLong() * 10; else -> frac.toLong() }
+        return ((h.toLong() * 60 + mi.toLong()) * 60 + se.toLong()) * 1000 + ms
+    }
+
+    private fun srtTime(ms: Long): String =
+        "%02d:%02d:%02d,%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 
     private fun fixTime(t: String): String {
         val withHours = if (t.count { it == ':' } == 1) "00:$t" else t

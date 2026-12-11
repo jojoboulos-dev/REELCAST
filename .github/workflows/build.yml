@@ -44,6 +44,12 @@ jobs:
           name: reelcast-apk
           path: ${{ env.APK_NAME }}
 
+      - name: Point the "latest" tag at this commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          git tag -f latest
+          git push -f origin latest
+
       - name: Publish to the "latest" release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2

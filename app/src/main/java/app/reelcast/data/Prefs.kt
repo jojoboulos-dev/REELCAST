@@ -1,6 +1,9 @@
 package app.reelcast.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,6 +48,27 @@ class Prefs(context: Context) {
     var resumePlayback: Boolean
         get() = sp.getBoolean("resume", true)
         set(v) = sp.edit().putBoolean("resume", v).apply()
+
+    // ---- hidden folders (folder id -> name, so Settings can list them) ----
+    private val _hiddenFolders = MutableStateFlow(readHiddenFolders())
+    val hiddenFolders: StateFlow<Map<String, String>> = _hiddenFolders.asStateFlow()
+
+    fun hideFolder(id: String, name: String) = writeHiddenFolders(_hiddenFolders.value + (id to name))
+    fun unhideFolder(id: String) = writeHiddenFolders(_hiddenFolders.value - id)
+
+    private fun readHiddenFolders(): Map<String, String> = try {
+        val o = JSONObject(sp.getString("hidden_folders", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { o.getString(it) }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    private fun writeHiddenFolders(map: Map<String, String>) {
+        val o = JSONObject()
+        map.forEach { (k, v) -> o.put(k, v) }
+        sp.edit().putString("hidden_folders", o.toString()).apply()
+        _hiddenFolders.value = map
+    }
 
     // ---- last played ----
     var lastPlayedUri: String?

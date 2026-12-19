@@ -3,8 +3,10 @@
 package app.reelcast.player
 
 import android.content.Context
+import android.Manifest
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,10 +15,12 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -72,6 +76,17 @@ class PlayerActivity : ComponentActivity() {
 
     val current: PlayItem? get() = items.getOrNull(index)
 
+    /** Android 13+ hides the casting notification (and its controls) until notifications are allowed. */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var askedForNotifications = false
+
+    private fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || askedForNotifications) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        askedForNotifications = true
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -107,6 +122,17 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_FROM_CAST, false)) {
+            // Back from the casting notification or the "Playing on" card: show the video that is on the TV.
+            val uri = intent.data
+            if (uri != null && current?.uri == uri) return
+            val pos = Playlist.items.indexOfFirst { it.uri == uri }
+            if (pos >= 0) {
+                items = Playlist.items.map { it.toItem() }
+                playIndex(pos)
+                return
+            }
+        }
         val idx = intent.getIntExtra(EXTRA_INDEX, -1)
         val data: Uri? = intent.data ?: if (intent.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
@@ -224,6 +250,7 @@ class PlayerActivity : ComponentActivity() {
 
     fun castTo(renderer: Renderer, fromMs: Long? = null) {
         val item = current ?: return
+        askForNotificationsOnce()
         val pos = fromMs ?: player.currentPosition
         player.pause()
         lifecycleScope.launch {
@@ -306,6 +333,7 @@ class PlayerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_INDEX = "index"
+        const val EXTRA_FROM_CAST = "from_cast"
 
         fun start(context: Context, uri: Uri) =
             context.startActivity(Intent(context, PlayerActivity::class.java).setData(uri))

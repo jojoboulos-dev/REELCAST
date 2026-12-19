@@ -11,7 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +36,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,8 +54,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -60,6 +71,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +99,7 @@ import app.reelcast.player.PlayerActivity
 import app.reelcast.ui.RC
 import app.reelcast.ui.ReelcastTheme
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -167,11 +180,25 @@ private fun LibraryScreen(
     val context = LocalContext.current
     val prefs = ReelcastApp.instance.prefs
     val session by ReelcastApp.instance.cast.session.collectAsState()
+    val hidden by prefs.hiddenFolders.collectAsState()
+    val visible = folders?.filterNot { it.id in hidden }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun hide(f: VideoFolder) {
+        prefs.hideFolder(f.id, f.name)
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val r = snackbar.showSnackbar("${f.name} is hidden", actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) prefs.unhideFolder(f.id)
+        }
+    }
 
     Scaffold(
         containerColor = RC.Bg,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {
@@ -199,9 +226,9 @@ private fun LibraryScreen(
                     Button(onClick = onAskPermission) { Text("Allow access") }
                 }
             }
-            folders == null -> Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            visible == null -> Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             query.isNotBlank() -> {
-                val all = folders.flatMap { it.videos }
+                val all = visible.flatMap { it.videos }
                 val hits = all.filter { it.displayName.contains(query, ignoreCase = true) }
                 LazyColumn(contentPadding = pad) {
                     items(hits, key = { it.uri.toString() }) { v -> VideoRow(v) { openVideo(context, hits, hits.indexOf(v)) } }
@@ -213,22 +240,37 @@ private fun LibraryScreen(
                         NowCastingCard(s.media.title, s.renderer.friendlyName) {
                             val idx = Playlist.items.indexOfFirst { it.uri == s.media.uri }
                             context.startActivity(Intent(context, PlayerActivity::class.java).setData(s.media.uri)
-                                .putExtra(PlayerActivity.EXTRA_INDEX, idx))
+                                .putExtra(PlayerActivity.EXTRA_INDEX, idx)
+                                .putExtra(PlayerActivity.EXTRA_FROM_CAST, true))
                         }
                     }
                 }
                 val lastUri = prefs.lastPlayedUri
-                val last = folders.flatMap { it.videos }.firstOrNull { it.uri.toString() == lastUri }
+                val last = visible.flatMap { it.videos }.firstOrNull { it.uri.toString() == lastUri }
                 if (last != null && session == null) item {
                     ContinueCard(last) {
-                        val f = folders.first { it.id == last.folderId }
+                        val f = visible.first { it.id == last.folderId }
                         openVideo(context, f.videos, f.videos.indexOf(last))
                     }
                 }
-                if (folders.isEmpty()) item {
+                if (folders.isNullOrEmpty()) item {
                     Text("No videos found on this phone.", color = RC.TextDim, modifier = Modifier.padding(24.dp))
                 }
-                items(folders, key = { it.id }) { f -> FolderRow(f) { onOpenFolder(f) } }
+                items(visible, key = { it.id }) { f -> FolderRow(f, onHide = { hide(f) }) { onOpenFolder(f) } }
+                val hiddenHere = folders.orEmpty().count { it.id in hidden }
+                if (hiddenHere > 0) item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClick = onSettings).padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.VisibilityOff, null, tint = RC.TextDim, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "$hiddenHere hidden folder${if (hiddenHere == 1) "" else "s"}. Show them again in Settings.",
+                            color = RC.TextDim, fontSize = 13.sp,
+                        )
+                    }
+                }
             }
         }
     }
@@ -271,10 +313,14 @@ private fun ContinueCard(v: Video, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderRow(f: VideoFolder, onClick: () -> Unit) {
+private fun FolderRow(f: VideoFolder, onHide: () -> Unit, onClick: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = { menu = true })
+            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -285,6 +331,16 @@ private fun FolderRow(f: VideoFolder, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(f.name, fontWeight = FontWeight.Medium, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${f.videos.size} video${if (f.videos.size == 1) "" else "s"}", color = RC.TextDim, fontSize = 13.sp)
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Folder options", tint = RC.TextDim) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("Hide folder") },
+                    leadingIcon = { Icon(Icons.Filled.VisibilityOff, null) },
+                    onClick = { menu = false; onHide() },
+                )
+            }
         }
     }
 }
@@ -363,6 +419,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var scale by remember { mutableFloatStateOf(p.subtitleTextScale) }
     var step by remember { mutableIntStateOf(p.seekStepSeconds) }
     var resume by remember { mutableStateOf(p.resumePlayback) }
+    val hidden by p.hiddenFolders.collectAsState()
 
     fun save() {
         if (p.openSubtitlesUser != user || p.openSubtitlesPassword != pass) p.openSubtitlesToken = ""
@@ -393,6 +450,21 @@ private fun SettingsScreen(onBack: () -> Unit) {
             }
             Text("Double-tap skip: $step seconds", color = RC.TextDim)
             Slider(value = step.toFloat(), onValueChange = { step = it.toInt() }, valueRange = 5f..30f, steps = 4, onValueChangeFinished = { save() })
+
+            HorizontalDivider(color = RC.SurfaceHigh)
+            SectionTitle("Hidden folders")
+            if (hidden.isEmpty()) {
+                Text("None. To hide a folder, tap ⋮ next to it in the library, or press and hold it.", color = RC.TextDim, fontSize = 13.sp)
+            } else {
+                hidden.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Folder, null, tint = RC.TextDim, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = { p.unhideFolder(id) }) { Text("Show") }
+                    }
+                }
+            }
 
             HorizontalDivider(color = RC.SurfaceHigh)
             SectionTitle("Subtitles")

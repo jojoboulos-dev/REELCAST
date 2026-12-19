@@ -26,7 +26,8 @@ Short notes for whoever works on this next (person or Claude session).
 | `cast/Upnp.kt` | SOAP calls: SetAVTransportURI, Play, Pause, Stop, Seek, GetPositionInfo, volume |
 | `cast/MediaServer.kt` | Tiny HTTP server: byte ranges, DLNA headers, `CaptionInfo.sec`, subtitle with BOM |
 | `cast/CastManager.kt` | Discovery state, cast session, 1 s polling, DIDL-Lite metadata |
-| `cast/CastService.kt` | Foreground service (mediaPlayback) holding Wi-Fi and wake locks |
+| `cast/CastService.kt` | Foreground service (mediaPlayback): Wi-Fi and wake locks, Media3 `MediaSession`, media-style notification |
+| `cast/CastSessionPlayer.kt` | Media3 `SimpleBasePlayer` that mirrors the TV session, so the notification, lock screen and volume keys control the TV |
 | `subs/SubtitleFiles.kt` | Encoding detection to UTF-8, VTT/ASS→SRT, zip extraction, sidecar lookup, OpenSubtitles movie hash |
 | `subs/OpenSubtitles.kt` | REST API v1 client (search, login, download) |
 | `subs/OpenSubtitlesOrg.kt` | Keyless opensubtitles.org search and download, with the unofficial API as fallback |
@@ -46,7 +47,7 @@ Short notes for whoever works on this next (person or Claude session).
 
 - Not yet tested on the real U8000; first things to check are MKV playback, subtitle display, and seeking from the remote screen.
 - Subtitle delay/offset control, subtitle styling options beyond size.
-- Picture-in-picture, background audio, network shares (SMB) as sources.
+- Picture-in-picture, background audio for *local* playback (phone only), network shares (SMB) as sources.
 - Casting directly from the library list without opening the player.
 - On Android 13+, sidecar `.srt` files can't be read automatically (no broad storage permission); "Load from a file" covers that.
 
@@ -57,3 +58,14 @@ Joseph asked to avoid making an API key. Every subtitle API checked (OpenSubtitl
 ## Keyless search (0.1.3)
 
 Joseph pointed to github.com/bipuldey19/Opensubtitles-Unofficial-API and said to use it. `subs/OpenSubtitlesOrg.kt` searches opensubtitles.org with no key: first `rest.opensubtitles.org/search/...` (X-User-Agent `TemporaryUserAgent`; path parts in alphabetical order; hash + size search, then title search; downloads are `.gz`), and if that fails, that project's hosted demo (`opensubtitles.bymirrorx.eu.org/api/{lang}/search` then `/view`). Language codes go from two letters to opensubtitles.org's three (`ar`→`ara`). Neither path could be tested from the build sandbox (network blocked), so the first real test is on the phone. Known risk: opensubtitles.org may answer anonymous downloads with a "become VIP" page once a free limit is hit; the app reports that instead of saving it.
+
+## 0.1.4: hidden folders and background casting
+
+Joseph asked for a hide button on folders, and for casting to keep going when he leaves the app, with a Spotify-style notification.
+
+- **Hidden folders:** ⋮ on a folder row (or long press) → "Hide folder", with Undo on a snackbar. Stored in `Prefs.hiddenFolders` (bucket id → name, JSON in SharedPreferences, exposed as a `StateFlow`). Hidden folders are left out of the list, search and "Continue watching". A footer line in the library counts them and opens Settings, where each can be shown again.
+- **Background casting:** `CastManager` already lived in the `Application`, so the session survived leaving the player; what was missing was a proper media notification and session. `CastService` now owns a Media3 `MediaSession` around `CastSessionPlayer` (no playback, it mirrors `CastManager.session` and forwards play/pause, seek, stop and device volume). The notification is a `MediaStyle` with Back / Play-Pause / Forward / Stop, the video frame as artwork, `VISIBILITY_PUBLIC` for the lock screen. On Android 13+ the system draws the controls from the session: a seek bar from the player state and Back/Forward/Stop from the session's custom layout. The player reports `PLAYBACK_TYPE_REMOTE` with volume 0–100, so the phone's volume keys change the TV volume while casting.
+- The service stays in the foreground while paused (so the HTTP server keeps serving), keeps running if the app is swiped from recents, and stops itself when the cast stops, finishes or fails.
+- Tapping the notification opens `PlayerActivity` with `EXTRA_FROM_CAST`; if the player is still open it keeps its state, otherwise it reopens on the cast video without restarting it.
+- Android 13+: the notification permission is asked the first time he casts (it was only asked together with the video permission before).
+- Not tested on a phone yet. Things to check: notification controls on his phone's Android version, lock-screen controls, volume keys, and that a long cast survives screen-off. Some phone makers' battery savers kill background apps; if casting stops with the screen off, setting Reelcast's battery use to "Unrestricted" is the fix.

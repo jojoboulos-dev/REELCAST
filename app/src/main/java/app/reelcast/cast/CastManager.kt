@@ -236,20 +236,32 @@ class CastManager(private val context: Context, private val prefs: Prefs) {
         }
     }
 
-    fun togglePause() = command {
-        val s = _session.value ?: return@command
-        if (s.phase == CastPhase.Playing) { it.pause(); update { x -> x.copy(phase = CastPhase.Paused) } }
-        else { it.play(); update { x -> x.copy(phase = CastPhase.Playing) } }
+    fun togglePause() {
+        val s = _session.value ?: return
+        setPlaying(s.phase != CastPhase.Playing)
     }
 
-    fun seekTo(ms: Long) = command {
+    /** Plays or pauses on the TV. The screen and the notification update at once; the TV follows. */
+    fun setPlaying(play: Boolean) {
+        if (_session.value == null) return
+        update { x -> x.copy(phase = if (play) CastPhase.Playing else CastPhase.Paused) }
+        command { if (play) it.play() else it.pause() }
+    }
+
+    fun seekTo(ms: Long) {
         update { x -> x.copy(positionMs = ms) }
-        it.seek(ms)
+        command { it.seek(ms) }
     }
 
     fun seekBy(deltaMs: Long) {
         val s = _session.value ?: return
         seekTo((s.positionMs + deltaMs).coerceIn(0, maxOf(0, s.durationMs - 1000)))
+    }
+
+    fun setVolume(level: Int) {
+        val v = level.coerceIn(0, 100)
+        update { x -> x.copy(volume = v) }
+        command { it.setVolume(v) }
     }
 
     fun changeVolume(delta: Int) = command {
